@@ -1,2 +1,60 @@
+# Existing project ignores
 data
+data/
+datasets/
 note
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.cache
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Packaging & build
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments & secrets
+.venv/
+venv/
+.env
+.env.*
+
+# Model weights, training runs & binary artifacts
+runs/
+checkpoints/
+weights/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.safetensors
+*.npy
+*.npz
+
+# Archives
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.rar
+*.7z
+
+# Notebooks, IDE & OS files
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+*.swp
