@@ -1,0 +1,5 @@
+Proposer,Base_R@20,Base_mIoU,Near_R@20,Near_mIoU,Far_R@20,Far_mIoU
+Raw MSER (A),N/A,N/A,N/A,N/A,N/A,N/A
+Enhanced MSER (A),N/A,N/A,N/A,N/A,N/A,N/A
+Clean YOLO (Ep25),0.7735,0.7882,0.4331,0.7558,0.7895,0.7686
+Trap YOLO (Ep25),0.7720,0.7887,0.1975,0.7576,0.4474,0.7517

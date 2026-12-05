@@ -8,7 +8,7 @@ ALL_CLS = BASE + NEAR + FAR
 
 
 def iou_one(a, b):
-    # Tinh IoU cho 1 cap box a, b dang [x, y, w, h]
+    # Compute IoU for one pair of [x, y, w, h] boxes
     x1 = max(a[0], b[0])
     y1 = max(a[1], b[1])
     x2 = min(a[0] + a[2], b[0] + b[2])
@@ -66,7 +66,7 @@ def _ap(n_gt, scores, tp):
     rec = cum_tp / n_gt
     prec = cum_tp / np.arange(1, len(tp) + 1)
 
-    # Lam phang duong Precision tu phai sang trai
+    # Smooth the precision curve monotonically from right to left
     prec_env = np.maximum.accumulate(prec[::-1])[::-1]
     rec_prev = np.concatenate(([0.0], rec[:-1]))
     return float(np.sum((rec - rec_prev) * prec_env))
@@ -75,7 +75,7 @@ def _ap(n_gt, scores, tp):
 def compute_ap50(gt, preds, bootstrap=200, seed=42):
     img_ids = sorted({g["image_id"] for g in gt} | {p["image_id"] for p in preds})
 
-    # Pre-match 1 lan cho tung (lop, anh) de bootstrap chay nhanh
+    # Pre-match once per (class, image) so bootstrap runs fast
     table = {c: [] for c in ALL_CLS}
     for c in ALL_CLS:
         for img in img_ids:

@@ -32,6 +32,7 @@ venv/
 runs/
 checkpoints/
 weights/
+proposals_*.json
 *.pt
 *.pth
 *.ckpt
