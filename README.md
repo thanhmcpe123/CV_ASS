@@ -1,12 +1,12 @@
 # CV_ASS
 
-## Tải dữ liệu Aquarium cho M0
+## Download Aquarium Dataset for M0
 
-Dùng **Aquarium Combined**, định dạng **YOLOv8 Object Detection**, giữ đủ 7 lớp và ba split `train`, `valid`, `test`. Tải cùng version với cả nhóm để dùng chung dữ liệu gốc.
+Use **Aquarium Combined** in **YOLOv8 Object Detection** format, keeping all 7 classes and the three splits (`train`, `valid`, `test`). Download the same version across the team so everyone shares the identical raw dataset.
 
-### Cách 1 — Roboflow CLI
+### Option 1 — Roboflow CLI
 
-Mở CMD hoặc PowerShell tại thư mục gốc của repo và chạy:
+Open CMD or PowerShell at the repository root and run:
 
 ```text
 python -m pip install --upgrade roboflow
@@ -14,25 +14,25 @@ roboflow login
 roboflow download "duc-nguyen-n8cso/aquarium-vfyie/1" -f yolov8 -l ".\data\aquarium"
 ```
 
-- Ở bước `login`, mở [trang đăng nhập CLI](https://app.roboflow.com/auth-cli) mà lệnh in ra, lấy **authentication token**, dán vào terminal rồi nhấn Enter. Giữ token riêng và đợi dòng `Logged in` trước khi chạy lệnh tải.
-- Lệnh trên dùng version **1** của project Aquarium trong workspace `duc-nguyen-n8cso`. Tài khoản cần có quyền truy cập project để dùng lệnh này. Nếu dùng project khác, lấy `workspace/project/version` trong mục **Versions** và báo cho nhóm biết bản đã dùng.
-- `-f yolov8` chọn định dạng nhãn và `-l` chọn thư mục giải nén. CLI tự tải và giải nén vào `data/aquarium/`.
+- At the `login` step, open the [CLI login page](https://app.roboflow.com/auth-cli) printed by the command, copy your **authentication token**, paste it into the terminal, and press Enter. Keep your token private and wait for `Logged in` before running the download command.
+- The command above uses version **1** of the Aquarium project in workspace `duc-nguyen-n8cso`. Your account needs access to the project to use this command. If using another project, get `workspace/project/version` under **Versions** and inform the team which version you used.
+- `-f yolov8` selects the label format and `-l` specifies the extraction directory. The CLI automatically downloads and extracts into `data/aquarium/`.
 
-### Cách 2 — Tải ZIP bằng trình duyệt
+### Option 2 — Browser ZIP Download
 
-Mở **Versions** trong project của nhóm, chọn version **1**, rồi chọn **Download Dataset** hoặc **Export Dataset**. Chọn **YOLOv8 → Download ZIP** và giải nén vào `data/aquarium/`. Nếu chưa có quyền vào project nhóm, có thể tìm bản nguồn trên [Aquarium Combined trên Roboflow Universe](https://universe.roboflow.com/brad-dwyer/aquarium-combined).
+Open **Versions** in the team project, select version **1**, and choose **Download Dataset** or **Export Dataset**. Select **YOLOv8 → Download ZIP** and extract into `data/aquarium/`. If you do not have access to the team project, you can use the source dataset on [Aquarium Combined on Roboflow Universe](https://universe.roboflow.com/brad-dwyer/aquarium-combined).
 
-Mục **Tags** có thể bỏ qua. Giữ cả nhãn `puffin`, `starfish` và `stingray` trong bản tải để M0 còn dùng được nhãn gốc.
+You can skip the **Tags** section. Keep the `puffin`, `starfish`, and `stingray` labels in the download so M0 can still read the raw labels.
 
-### Kiểm tra sau khi tải
+### Post-Download Check
 
 ```text
 dir data\aquarium
 type data\aquarium\data.yaml
 ```
 
-Bản version 1 đã kiểm tra có `data.yaml` và **638 ảnh**. Mỗi split có thư mục `images/` và `labels/`, với **448** ảnh train, **127** ảnh valid và **63** ảnh test.
+The verified version 1 contains `data.yaml` and **638 images**. Each split has `images/` and `labels/` folders, with **448** train images, **127** valid images, and **63** test images.
 
-Đọc `names` trong `data.yaml` để lấy ID nguồn. Bản này có `3 = puffin`, `5 = starfish` và `6 = stingray`. Khi viết `data_prep.py`, dùng nhãn gốc để xác định `clean_base_imgs` trước khi lọc nhãn novel, rồi remap ID theo đặc tả cho đầu ra M0.
+Read `names` in `data.yaml` to get source IDs. This version has `3 = puffin`, `5 = starfish`, and `6 = stingray`. When writing `data_prep.py`, use the raw labels to identify `clean_base_imgs` before filtering out novel labels, then remap IDs according to the specification for M0 outputs.
 
-Khi chuyển sang Colab, có thể đặt nguyên thư mục `aquarium/` trên Google Drive và trỏ script tới thư mục đã mount. Giữ một bản dữ liệu gốc để chạy lại M0.
+When moving to Colab, you can place the entire `aquarium/` folder on Google Drive and point scripts to the mounted directory. Keep a copy of the raw dataset to re-run M0 if needed.
