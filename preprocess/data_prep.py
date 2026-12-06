@@ -205,12 +205,11 @@ def read_boxes(image_path, image):
 def padded_crop(image, bbox):
     x, y, width, height = bbox
     image_height, image_width = image.shape[:2]
-    left = max(0, floor(x - 0.10 * width))
-    top = max(0, floor(y - 0.10 * height))
-    right = min(image_width, ceil(x + 1.10 * width))
-    bottom = min(image_height, ceil(y + 1.10 * height))
-    if left >= right or top >= bottom:
-        raise ValueError(f"Empty crop for box: {bbox}")
+    left = max(0, min(image_width - 1, floor(x - 0.10 * width)))
+    top = max(0, min(image_height - 1, floor(y - 0.10 * height)))
+    right = min(image_width, max(left + 1, ceil(x + 1.10 * width)))
+    bottom = min(image_height, max(top + 1, ceil(y + 1.10 * height)))
+    assert right - left >= 1 and bottom - top >= 1, f"Empty crop for box: {bbox}"
     return image[top:bottom, left:right], left, top
 
 
