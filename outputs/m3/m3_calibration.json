@@ -1,0 +1,12 @@
+{
+  "tau_msp": 0.5374531739764942,
+  "tau_mcm": 0.25200530886650085,
+  "temperature": 1.0,
+  "prompt_template": "{class}",
+  "base_class_names": [
+    "fish",
+    "jellyfish",
+    "penguin",
+    "shark"
+  ]
+}
