@@ -6,7 +6,8 @@ import open_clip
 import torch
 from PIL import Image
 import numpy as np
-ROOT = Path(__file__).resolve().parent
+from config import ROOT
+
 M0 = ROOT / "data" / "m0"
 OUTPUT = ROOT / "outputs" / "m2"
 CLASS_NAMES = ("fish", "jellyfish", "penguin", "shark", "stingray", "puffin", "starfish")
