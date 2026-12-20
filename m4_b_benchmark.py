@@ -11,14 +11,20 @@ import torch
 from ultralytics import YOLO
 
 import eval_utils
-from config import AQUARIUM_DIR, BASE_DIR, CLASS_NAMES, CLEAN_DIR, DATA_DIR, M0_DIR, M1_OUT, M1_RUNS, ROOT, SEED, set_seed
+from config import AQUARIUM_DIR, BASE_DIR, CLASS_NAMES, CLEAN_DIR, DATA_DIR, M0_DIR, M1_RUNS, ROOT, SEED, set_seed
 
 M4_OUT = ROOT / "outputs" / "m4"
 M4_RUNS = ROOT / "runs" / "m4"
-SYN_DIR = DATA_DIR / "m4_syn"
+SYN_DIR = DATA_DIR / "m4"  # written by m4_compose_hybrid.compose()
 
 BASE_NAMES = CLASS_NAMES[:4]
 MODES_5SHOT = ["hard", "feather", "poisson"]
+SCORE_THRESHOLD = 0.25  # same confidence cut as compute_open_set
+
+# Poisson failure panel: picked by eye from the synthetic images.
+# Look at them again and update these two values if compose() changes.
+FAILURE_IMAGE = "136"
+FAILURE_BOX = 1  # box 0 is a starfish, box 1 is the puffin
 
 
 def load_eval_data():
@@ -201,18 +207,69 @@ def eval_yoloworld_os(eval_images, tau_yw):
     return os_preds
 
 
+def explain_novel_gt(gt_box, is_covered, novel_preds):
+    """Recall side: say what happened to one novel ground-truth animal."""
+    if not is_covered:
+        return "Localisation miss (M1)"
+
+    found_low_score = False
+    for pred in novel_preds:
+        if pred["category_id"] != gt_box["category_id"]:
+            continue
+        if eval_utils.iou_one(pred["bbox"], gt_box["bbox"]) < 0.5:
+            continue
+
+        # Here the box and the name are both right, so only the score can be too low.
+        if pred["score"] >= SCORE_THRESHOLD:
+            return "True hit"
+        found_low_score = True
+
+    if found_low_score:
+        return "Right name, low score"
+    return "Misnamed/unrejected (M2/M3)"
+
+
+def explain_novel_pred(pred, matched_gt, all_gt):
+    """Precision side: say what one predicted novel box really is."""
+    if matched_gt is not None:
+        if matched_gt["category_id"] == pred["category_id"]:
+            return "True hit"
+        return "Class swap"
+
+    # Not matched: either a second box on a real animal, or no animal at all.
+    for gt_box in all_gt:
+        if eval_utils.iou_one(pred["bbox"], gt_box["bbox"]) >= 0.5:
+            return "Duplicate box"
+    return "Background FP (coral/water)"
+
+
 def two_sided_error_attribution(eval_gt, proposals, hybrid_preds):
-    # Recall side: every novel GT box -> True hit / Misnamed (M2/M3) / Localisation miss (M1)
-    # Precision side: every predicted novel box -> True hit / Class swap / Background FP
-    rec_counts = {"True hit": 0, "Misnamed/unrejected (M2/M3)": 0, "Localisation miss (M1)": 0}
-    prec_counts = {"True hit": 0, "Class swap (Base<->Novel)": 0, "Background FP (coral/water)": 0}
+    # Recall side: every novel GT box gets one reason
+    rec_counts = {
+        "True hit": 0,
+        "Right name, low score": 0,
+        "Misnamed/unrejected (M2/M3)": 0,
+        "Localisation miss (M1)": 0,
+    }
+    # Precision side: every predicted novel box (score >= 0.25) gets one reason
+    prec_counts = {
+        "True hit": 0,
+        "Duplicate box": 0,
+        "Class swap": 0,
+        "Background FP (coral/water)": 0,
+    }
 
     novel_ids = {4, 5, 6}
     for img_id in sorted({g["image_id"] for g in eval_gt}):
         all_gt = [g for g in eval_gt if g["image_id"] == img_id]
         novel_gt = [g for g in all_gt if g["category_id"] in novel_ids]
         props = sorted([p for p in proposals if p["image_id"] == img_id], key=lambda x: -x.get("score", 1.0))[:20]
-        novel_preds = [p for p in hybrid_preds if p["image_id"] == img_id and p.get("category_id") in novel_ids and p.get("score", 1.0) >= 0.25]
+
+        # Keep every novel prediction here: low scores explain part of the misses
+        novel_preds = []
+        for pred in hybrid_preds:
+            if pred["image_id"] == img_id and pred["category_id"] in novel_ids:
+                novel_preds.append(pred)
 
         # Recall side
         if novel_gt:
@@ -222,30 +279,29 @@ def two_sided_error_attribution(eval_gt, proposals, hybrid_preds):
             tp_prop, gi_prop, _ = eval_utils.greedy_match(pb_prop, ps_prop, gb)
             covered_gt = {int(gi_prop[i]) for i, hit in enumerate(tp_prop) if hit}
 
-            for j, g in enumerate(novel_gt):
-                if j not in covered_gt:
-                    rec_counts["Localisation miss (M1)"] += 1
-                    continue
-                same_cls_preds = [p for p in novel_preds if p["category_id"] == g["category_id"]]
-                if any(eval_utils.iou_one(p["bbox"], g["bbox"]) >= 0.5 for p in same_cls_preds):
-                    rec_counts["True hit"] += 1
-                else:
-                    rec_counts["Misnamed/unrejected (M2/M3)"] += 1
+            for j, gt_box in enumerate(novel_gt):
+                is_covered = j in covered_gt
+                reason = explain_novel_gt(gt_box, is_covered, novel_preds)
+                rec_counts[reason] += 1
 
-        # Precision side
-        if novel_preds:
+        # Precision side: only count boxes the system would really show
+        shown_preds = []
+        for pred in novel_preds:
+            if pred["score"] >= SCORE_THRESHOLD:
+                shown_preds.append(pred)
+
+        if shown_preds:
             all_gb = [g["bbox"] for g in all_gt]
-            pb = [p["bbox"] for p in novel_preds]
-            ps = [p.get("score", 1.0) for p in novel_preds]
+            pb = [p["bbox"] for p in shown_preds]
+            ps = [p["score"] for p in shown_preds]
             tp_any, gi_any, _ = eval_utils.greedy_match(pb, ps, all_gb)
 
-            for i, p in enumerate(novel_preds):
-                if not tp_any[i]:
-                    prec_counts["Background FP (coral/water)"] += 1
-                elif all_gt[gi_any[i]]["category_id"] == p["category_id"]:
-                    prec_counts["True hit"] += 1
-                else:
-                    prec_counts["Class swap (Base<->Novel)"] += 1
+            for i, pred in enumerate(shown_preds):
+                matched_gt = None
+                if tp_any[i]:
+                    matched_gt = all_gt[gi_any[i]]
+                reason = explain_novel_pred(pred, matched_gt, all_gt)
+                prec_counts[reason] += 1
 
     # Plot 2-sided attribution bar chart
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
@@ -255,7 +311,7 @@ def two_sided_error_attribution(eval_gt, proposals, hybrid_preds):
     ]:
         labels = list(counts.keys())
         vals = list(counts.values())
-        ax.bar(range(len(labels)), vals, color=["seagreen", "darkorange", "crimson"])
+        ax.bar(range(len(labels)), vals, color=["seagreen", "goldenrod", "darkorange", "crimson"])
         ax.set_xticks(range(len(labels)))
         ax.set_xticklabels(labels, rotation=15, ha="right", fontsize=8.5)
         ax.set_ylabel("Box count")
@@ -313,6 +369,61 @@ def save_qualitative_panels(eval_images, eval_gt, yw_preds, poisson_preds):
     print(f"Saved qualitative panel: {M4_OUT / 'm4_qualitative.png'}")
 
 
+def read_novel_boxes(label_path, image_width, image_height):
+    """Read the pasted novel animals of one synthetic image as pixel boxes [x, y, w, h]."""
+    boxes = []
+    for line in label_path.read_text(encoding="utf-8").splitlines():
+        class_id, cx, cy, w, h = line.split()
+        if int(class_id) < 4:
+            continue
+        box_w = float(w) * image_width
+        box_h = float(h) * image_height
+        x = float(cx) * image_width - box_w / 2
+        y = float(cy) * image_height - box_h / 2
+        boxes.append([int(x), int(y), int(box_w), int(box_h)])
+    return boxes
+
+
+def save_poisson_failure():
+    """Zoom on one pasted puffin where Poisson blending fails, next to the two other modes.
+
+    Poisson (Chap05) forces the border of the paste to match the background.
+    Here the border touches orange coral, so the orange color bleeds into the black wing.
+    """
+    label_path = SYN_DIR / "syn_poisson" / "labels" / f"{FAILURE_IMAGE}.txt"
+    if not label_path.exists():
+        print(f"Poisson failure panel: waiting for {label_path}")
+        return
+
+    image_name = f"{FAILURE_IMAGE}.png"
+    poisson_img = cv2.imread(str(SYN_DIR / "syn_poisson" / "images" / image_name))
+    height, width = poisson_img.shape[:2]
+    novel_boxes = read_novel_boxes(label_path, width, height)
+    x, y, w, h = novel_boxes[FAILURE_BOX]
+
+    # Keep some background around the animal to see where the color comes from
+    margin = max(w, h) // 3
+    top = max(0, y - margin)
+    left = max(0, x - margin)
+    bottom = y + h + margin
+    right = x + w + margin
+
+    titles = {"hard": "Hard paste", "feather": "Alpha feathering", "poisson": "Poisson (coral color bleeding)"}
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+    for ax, mode in zip(axes, MODES_5SHOT):
+        image = cv2.imread(str(SYN_DIR / f"syn_{mode}" / "images" / image_name))
+        zoom = image[top:bottom, left:right]
+        ax.imshow(cv2.cvtColor(zoom, cv2.COLOR_BGR2RGB))
+        ax.set_title(titles[mode])
+        ax.axis("off")
+
+    fig.tight_layout()
+    out_path = M4_OUT / "m4_poisson_failure.png"
+    fig.savefig(out_path, dpi=180)
+    plt.close(fig)
+    print(f"Saved Poisson failure panel: {out_path}")
+
+
 def main():
     set_seed(SEED)
     M4_OUT.mkdir(parents=True, exist_ok=True)
@@ -345,11 +456,23 @@ def main():
         if fps is not None:
             fps_map[f"5-Shot {mode}"] = fps
 
+    # Hybrid FPS is measured by m4_compose_hybrid.detect() on the full eval set
+    hybrid_run_path = M4_OUT / "hybrid_ov_run.json"
+    if hybrid_run_path.exists():
+        hybrid_run_text = hybrid_run_path.read_text(encoding="utf-8")
+        hybrid_run = json.loads(hybrid_run_text)
+        hybrid_fps = hybrid_run["fps"]
+
+        # fps is None when detect() ran on a few images only (limit=...)
+        if hybrid_fps is not None:
+            fps_map["Hybrid"] = hybrid_fps
+
     (M4_OUT / "fps.json").write_text(json.dumps(fps_map, indent=2), encoding="utf-8")
 
     # 4. Two-sided error attribution (requires Partner A's Hybrid OV predictions)
-    prop_path = M1_OUT / "proposals_trap_yolo_epoch25.json"
-    hybrid_ov_path = M4_OUT / "preds_hybrid_ov.json"
+    # Proposals must come from the same detector run as the Hybrid predictions
+    prop_path = M4_OUT / "hybrid_ov_proposals.json"
+    hybrid_ov_path = M4_OUT / "hybrid_ov_predictions.json"
     if prop_path.exists() and hybrid_ov_path.exists():
         two_sided_error_attribution(
             eval_gt,
@@ -358,9 +481,9 @@ def main():
         )
 
     # 5. Build 6-row Master Table through unified eval_utils.py
-    hybrid_os_path = M4_OUT / "preds_hybrid_os.json"
-    oracle_ov_path = M4_OUT / "preds_oracle_ov.json"
-    oracle_os_path = M4_OUT / "preds_oracle_os.json"
+    hybrid_os_path = M4_OUT / "hybrid_os_predictions.json"
+    oracle_ov_path = M4_OUT / "oracle_ov_predictions.json"
+    oracle_os_path = M4_OUT / "oracle_os_predictions.json"
 
     table_specs = [
         ("Closed", "YOLOv8n (base, conf>=0.25)", closed_preds, closed_preds, fps_map.get("Closed"), True),
@@ -412,6 +535,7 @@ def main():
 
     # 6. Qualitative panels
     save_qualitative_panels(eval_images, eval_gt, yw_ov_preds, five_shot_preds["poisson"])
+    save_poisson_failure()
 
 
 if __name__ == "__main__":

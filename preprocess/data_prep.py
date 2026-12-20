@@ -1,4 +1,5 @@
 from pathlib import Path
+import argparse
 import json
 import random
 import shutil
@@ -13,6 +14,15 @@ NOVEL_IDS = {3, 5, 6}
 SOURCE_TO_PROJECT_ID = {0: 0, 1: 1, 2: 2, 3: 5, 4: 3, 5: 6, 6: 4}
 CLASS_NAMES = ("fish", "jellyfish", "penguin", "shark", "stingray", "puffin", "starfish")
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+
+# Five cutouts per novel class, picked by eye from TRAIN photos only.
+# Rules: whole animal visible, nothing in front of it, clean GrabCut outline,
+# five different photos. Each entry is (photo name, line number of the box in its label file).
+CUTOUT_CHOICES = {
+    "stingray": [("IMG_8424", 0), ("IMG_2627", 0), ("IMG_2623", 0), ("IMG_2590", 2), ("IMG_2549", 0)],
+    "puffin": [("IMG_2290", 0), ("IMG_2284", 0), ("IMG_2286", 0), ("IMG_8531", 0), ("IMG_3160", 0)],
+    "starfish": [("IMG_2383", 0), ("IMG_3187", 0), ("IMG_3181", 0), ("IMG_2545", 2), ("IMG_2376", 0)],
+}
 
 def has_novel_object(label_path):
     for line in label_path.read_text(encoding="utf-8").splitlines():
@@ -255,37 +265,50 @@ def build_gt_crops(aquarium_dir, base_dir, output_dir, eval_images, eval_gt):
     print(f"Saved {counts['train_base']} train_base crops and {counts['eval']} eval crops.")
 
 
+def find_train_image(train_images, photo_name):
+    """Find the one train photo whose file name starts with photo_name."""
+    matches = []
+    for path in train_images:
+        if path.name.startswith(photo_name + "_"):
+            matches.append(path)
+    if len(matches) != 1:
+        raise ValueError(f"Expected one photo for {photo_name}, found {len(matches)}.")
+    return matches[0]
+
+
 def build_cutout_pool(aquarium_dir, output_dir):
-    candidates = {4: [], 5: [], 6: []}
-    for path in image_paths(aquarium_dir / "train" / "images"):
-        image = read_rgb(path)
-        for source_id, bbox in read_boxes(path, image):
-            if source_id in NOVEL_IDS:
-                candidates[SOURCE_TO_PROJECT_ID[source_id]].append((path, bbox))
-
-    rng = random.Random(42)
+    train_images = image_paths(aquarium_dir / "train" / "images")
     manifest = []
-    for category_id, pool in candidates.items():
-        class_name = CLASS_NAMES[category_id]
-        if len(pool) < 5:
-            raise ValueError(f"Expected at least five {class_name} instances.")
-        rng.shuffle(pool)
-        pool.sort(key=lambda item: item[1][2] > 40 and item[1][3] > 40, reverse=True)
 
-        for index, (source, bbox) in enumerate(pool[:5], start=1):
-            crop, left, top = padded_crop(read_rgb(source), bbox)
+    for class_name, choices in CUTOUT_CHOICES.items():
+        category_id = CLASS_NAMES.index(class_name)
+
+        for index, (photo_name, box_index) in enumerate(choices, start=1):
+            source = find_train_image(train_images, photo_name)
+            image = read_rgb(source)
+            boxes = list(read_boxes(source, image))
+            source_id, bbox = boxes[box_index]
+
+            # Stop if the dataset version changed and this box is another animal.
+            if SOURCE_TO_PROJECT_ID[source_id] != category_id:
+                raise ValueError(f"Box {box_index} of {photo_name} is not a {class_name}.")
+
+            crop, left, top = padded_crop(image, bbox)
             path = output_dir / "cutout_pool" / class_name / f"{index:02d}.png"
             save_rgb(path, crop)
+
+            # The box was measured on the full photo; move it into the crop.
             x, y, width, height = bbox
+            bbox_in_crop = [x - left, y - top, width, height]
             manifest.append({
                 "category_id": category_id,
                 "class_name": class_name,
                 "source_image": source.relative_to(aquarium_dir).as_posix(),
                 "source_bbox": bbox,
-                "bbox_in_crop": [x - left, y - top, width, height],
+                "bbox_in_crop": bbox_in_crop,
                 "crop_path": path.relative_to(output_dir).as_posix(),
             })
-        print(f"Saved 5 candidate cutouts for {class_name}.")
+        print(f"Saved {len(choices)} cutouts for {class_name}.")
 
     (output_dir / "cutout_pool" / "manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
@@ -314,6 +337,15 @@ def save_eval_previews(aquarium_dir, output_dir, eval_images, eval_gt):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="M0: splits, GT crops and cutout pool")
+    parser.add_argument("step", nargs="?", default="all", choices=("all", "cutouts"))
+    step = parser.parse_args().step
+
+    # Rebuild only the 15 cutouts; the splits and crops stay untouched.
+    if step == "cutouts":
+        build_cutout_pool(TRAIN_DIR.parent, PROJECT_DIR / "data" / "m0")
+        return
+
     images_dir = TRAIN_DIR / "images"
     labels_dir = TRAIN_DIR / "labels"
     clean_base_imgs = []

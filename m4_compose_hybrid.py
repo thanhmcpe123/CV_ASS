@@ -1,3 +1,4 @@
+import argparse
 import json
 import random
 from collections import defaultdict
@@ -13,6 +14,7 @@ from config import AQUARIUM_DIR, CLASS_NAMES, M0_DIR, M1_RUNS, RAW_TO_BASE, ROOT
 OUT = ROOT / "outputs/m4"
 SYN = ROOT / "data/m4"
 BG = "underwater background, water, rocks, coral"
+MAX_PLAN_TRIES = 20
 
 
 def read_json(path):
@@ -92,7 +94,12 @@ def paste_plan(background, rows, rng, base_boxes=()):
             patch, mask = cv2.flip(patch, 1), cv2.flip(mask, 1)
         h, w = mask.shape
         diagonal = np.hypot(h, w)
-        scale = min(rng.uniform(0.7, 1.3), (limit - 12) / diagonal)
+
+        # Shrink a big cutout first, so that even the largest random scale (1.3) fits the limit.
+        # The random scale then still changes the size of every cutout.
+        fit_scale = min(1.0, (limit - 12) / (1.3 * diagonal))
+        random_scale = rng.uniform(0.7, 1.3)
+        scale = fit_scale * random_scale
         size = int(np.ceil(diagonal * scale)) + 12
         matrix = cv2.getRotationMatrix2D((w / 2, h / 2), rng.uniform(-25, 25), scale)
         matrix[:, 2] += ((size - w) / 2, (size - h) / 2)
@@ -101,16 +108,50 @@ def paste_plan(background, rows, rng, base_boxes=()):
         bx, by, bw, bh = cv2.boundingRect(mask)
         if bw == 0 or bh == 0:
             raise ValueError(f"Empty warped mask for {path}")
-        for attempt in range(100):
-            x, y = rng.randint(8, W - size - 8), rng.randint(8, H - size - 8)
-            box = (x + bx, y + by, bw, bh)
-            if not any(boxes_overlap(box, other) for other in
-                       [*base_boxes, *(item[-1] for item in plan)]):
-                break
-        else:
-            raise ValueError("Could not place cutouts without overlap")
-        plan.append((patch, mask, x, y, row["category_id"], (x + bx, y + by, bw, bh)))
+
+        # The new cutout must not cover a base animal or an earlier cutout.
+        used_boxes = list(base_boxes)
+        for pasted_item in plan:
+            pasted_box = pasted_item[-1]
+            used_boxes.append(pasted_box)
+
+        position = find_free_position(W, H, size, (bx, by, bw, bh), used_boxes, rng)
+        if position is None:
+            return None  # No room for this cutout: compose() will draw a new plan.
+
+        x, y = position
+        new_box = (x + bx, y + by, bw, bh)
+        plan.append((patch, mask, x, y, row["category_id"], new_box))
     return plan
+
+
+def find_free_position(W, H, size, mask_box, used_boxes, rng):
+    """Try 100 random positions. Return (x, y), or None if every one overlaps."""
+    bx, by, bw, bh = mask_box
+    for attempt in range(100):
+        # Keep the patch at least 8 pixels away from every image border.
+        x = rng.randint(8, W - size - 8)
+        y = rng.randint(8, H - size - 8)
+        new_box = (x + bx, y + by, bw, bh)
+
+        is_free = True
+        for used_box in used_boxes:
+            if boxes_overlap(new_box, used_box):
+                is_free = False
+                break
+
+        if is_free:
+            return x, y
+    return None
+
+
+def make_plan(background, rows, rng, base_boxes):
+    """Draw random plans until one fits (new cutouts, sizes and positions each time)."""
+    for attempt in range(MAX_PLAN_TRIES):
+        plan = paste_plan(background, rows, rng, base_boxes)
+        if plan is not None:
+            return plan
+    return None
 
 
 def boxes_overlap(a, b):
@@ -153,7 +194,9 @@ def compose(count=150):
         for _, cx, cy, w, h in raw_rows:
             cx, cy, w, h = float(cx) * W, float(cy) * H, float(w) * W, float(h) * H
             base_boxes.append((cx - w / 2, cy - h / 2, w, h))
-        plan = paste_plan(background, rows, rng, base_boxes)
+        plan = make_plan(background, rows, rng, base_boxes)
+        if plan is None:
+            raise ValueError(f"No free space for a cutout in {name}")
         labels = [f"{RAW_TO_BASE[int(c)]} {' '.join(coords)}" for c, *coords in raw_rows]
         for _, _, _, _, cls, (x, y, w, h) in plan:
             labels.append(f"{cls} {(x+w/2)/W} {(y+h/2)/H} {w/W} {h/H}")
@@ -358,3 +401,31 @@ def detect(system, mode, weights=None, limit=None, ov_temperature=None):
     if system == "hybrid":
         (folder / f"{stem}_proposals.json").write_text(json.dumps(proposals), encoding="utf-8")
     return predictions, stats
+
+
+def detect_all(limit=None):
+    """Run the Hybrid and the Oracle, each in open-vocabulary and open-set mode."""
+    for system in ("hybrid", "oracle"):
+        for mode in ("ov", "os"):
+            predictions, stats = detect(system, mode, limit=limit)
+            print(f"{system} {mode}: {len(predictions)} boxes, {stats}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="M4A: masks, compositing, Poisson demo, Hybrid")
+    parser.add_argument("step", choices=("masks", "compose", "demo", "detect", "all"))
+    parser.add_argument("--limit", type=int, help="detect only: first N eval images, as a quick test")
+    args = parser.parse_args()
+
+    if args.step in ("masks", "all"):
+        make_masks()
+    if args.step in ("compose", "all"):
+        compose()
+    if args.step in ("demo", "all"):
+        poisson_demo()
+    if args.step in ("detect", "all"):
+        detect_all(args.limit)
+
+
+if __name__ == "__main__":
+    main()
