@@ -88,6 +88,9 @@ def build_eval_gt(aquarium_dir, output_dir):
 
                 box_width = float(w_norm) * width
                 box_height = float(h_norm) * height
+                # Two raw shark labels in the test split have zero width and height.
+                if box_width <= 0 or box_height <= 0:
+                    continue
                 x = float(cx_norm) * width - box_width / 2
                 y = float(cy_norm) * height - box_height / 2
 
