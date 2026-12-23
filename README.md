@@ -37,7 +37,7 @@ python m4_b_benchmark.py
 ```
 
 - `data_prep.py` splits the 448 train images into 380 train_base and 68 dev_base, merges valid + test into 190 eval images, and builds the crops and novel cutouts.
-- `m2_a_clip.py color` needs a daylight reference photo for Reinhard color transfer. It is not included here; any clear daylight photo saved as `daylight.jpg` in the repo root works, though the Reinhard number will move a bit with a different photo.
+- `m2_a_clip.py color` needs a daylight reference photo for Reinhard color transfer. We include the one we used (`daylight.jpg`). With a different photo, the Reinhard number will move a bit.
 - `m2_a_clip.py prompts` writes `outputs/m2/clip_cache.npz`, and M3 and M4 read it, so run it first.
 - Use `python m4_compose_hybrid.py detect --limit 5` for a quick test before running the hybrid on all 190 images.
 
