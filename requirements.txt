@@ -1,5 +1,12 @@
+# Tested with Python 3.12, torch 2.11, numpy 2.2, opencv-python 4.12,
+# scikit-learn 1.8, open_clip_torch 3.3, ultralytics 8.4, matplotlib 3.10
+numpy
+pillow
+torch
 opencv-python
 scikit-learn
+matplotlib
 open_clip_torch
 ultralytics
-matplotlib
+# text encoder that YOLO-World needs for set_classes()
+clip @ git+https://github.com/ultralytics/CLIP.git

@@ -1,38 +1,68 @@
-# CV_ASS
+# CV_ASS: Out-of-Vocabulary Object Detection on Aquarium Images
 
-## Download Aquarium Dataset for M0
+Our project for Computer Vision (CO3057). We train a detector on 4 base animals (fish, jellyfish, penguin, shark) and check how it handles 3 animals it never got labels for (stingray, puffin, starfish). The full write-up is in our report.
 
-Use **Aquarium Combined** in **YOLOv8 Object Detection** format, keeping all 7 classes and the three splits (`train`, `valid`, `test`). Download the same version across the team so everyone shares the identical raw dataset.
+Team: Bùi Đức Nguyên (2452842), Cao Đức Thành (2453164).
 
-### Option 1 — Roboflow CLI
+## Setup
 
-Open CMD or PowerShell at the repository root and run:
-
-```text
-python -m pip install --upgrade roboflow
-roboflow login
-roboflow download "duc-nguyen-n8cso/aquarium-vfyie/1" -f yolov8 -l ".\data\aquarium"
-```
-
-- At the `login` step, open the [CLI login page](https://app.roboflow.com/auth-cli) printed by the command, copy your **authentication token**, paste it into the terminal, and press Enter. Keep your token private and wait for `Logged in` before running the download command.
-- The command above uses version **1** of the Aquarium project in workspace `duc-nguyen-n8cso`. Your account needs access to the project to use this command. If using another project, get `workspace/project/version` under **Versions** and inform the team which version you used.
-- `-f yolov8` selects the label format and `-l` specifies the extraction directory. The CLI automatically downloads and extracts into `data/aquarium/`.
-
-### Option 2 — Browser ZIP Download
-
-Open **Versions** in the team project, select version **1**, and choose **Download Dataset** or **Export Dataset**. Select **YOLOv8 → Download ZIP** and extract into `data/aquarium/`. If you do not have access to the team project, you can use the source dataset on [Aquarium Combined on Roboflow Universe](https://universe.roboflow.com/brad-dwyer/aquarium-combined).
-
-You can skip the **Tags** section. Keep the `puffin`, `starfish`, and `stingray` labels in the download so M0 can still read the raw labels.
-
-### Post-Download Check
+We used Python 3.12. A GPU helps a lot, since M1 and M4 train YOLOv8n. We ran those steps on a Colab T4 (`notebook/`).
 
 ```text
-dir data\aquarium
-type data\aquarium\data.yaml
+pip install -r requirements.txt
 ```
 
-The verified version 1 contains `data.yaml` and **638 images**. Each split has `images/` and `labels/` folders, with **448** train images, **127** valid images, and **63** test images.
+YOLO and CLIP weights download by themselves the first time you run the scripts.
 
-Read `names` in `data.yaml` to get source IDs. This version has `3 = puffin`, `5 = starfish`, and `6 = stingray`. When writing `data_prep.py`, use the raw labels to identify `clean_base_imgs` before filtering out novel labels, then remap IDs according to the specification for M0 outputs.
+Dataset: download **Aquarium Combined** in **YOLOv8** format from [Roboflow Universe](https://universe.roboflow.com/brad-dwyer/aquarium-combined) and unzip it into `data/aquarium/`. Our copy has 638 images (448 train, 127 valid, 63 test). In this version `3 = puffin`, `5 = starfish`, `6 = stingray`.
 
-When moving to Colab, you can place the entire `aquarium/` folder on Google Drive and point scripts to the mounted directory. Keep a copy of the raw dataset to re-run M0 if needed.
+On Colab, set `OOV_ROOT` to the project folder on Drive so `config.py` can find `data/`.
+
+## How to run
+
+Run from the repo root, in this order:
+
+```text
+python preprocess/data_prep.py
+python m1_a_mser.py eval
+python m1_b_train.py
+python m1_b_eval.py
+python m2_a_clip.py prompts
+python m2_a_clip.py color --reference daylight.jpg
+python m2_b_rootsift.py
+python m3_a_reject.py
+python m3_b_geometry.py
+python m4_compose_hybrid.py all
+python m4_b_benchmark.py
+```
+
+- `data_prep.py` splits the 448 train images into 380 train_base and 68 dev_base, merges valid + test into 190 eval images, and builds the crops and novel cutouts.
+- `m2_a_clip.py color` needs a daylight reference photo for Reinhard color transfer. It is not included here; any clear daylight photo saved as `daylight.jpg` in the repo root works, though the Reinhard number will move a bit with a different photo.
+- `m2_a_clip.py prompts` writes `outputs/m2/clip_cache.npz`, and M3 and M4 read it, so run it first.
+- Use `python m4_compose_hybrid.py detect --limit 5` for a quick test before running the hybrid on all 190 images.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `config.py` | paths, seed (42), class names |
+| `preprocess/data_prep.py` | M0: splits, crops, cutout pool |
+| `eval_utils.py` | IoU, Recall@20, AP50 + bootstrap CI, U-Recall, A-OSE, AUROC |
+| `m1_a_mser.py` | M1: raw and enhanced MSER proposals |
+| `m1_b_train.py`, `m1_b_eval.py` | M1: clean vs trap YOLOv8n, Recall@20 per epoch |
+| `m2_a_clip.py` | M2: CLIP prompts and color fixes |
+| `m2_b_rootsift.py` | M2: RootSIFT + HSV SVM vs CLIP under rotation |
+| `m3_a_reject.py`, `m3_b_geometry.py` | M3: linear probe + MSP, MCM, prototype distances |
+| `m4_compose_hybrid.py` | M4: GrabCut masks, hard/feather/Poisson paste, hybrid and oracle runs |
+| `m4_b_benchmark.py` | M4: 5-shot YOLO, YOLO-World, master table, error plots |
+
+## Results
+
+All our results are already in `outputs/`, so you can check the numbers without rerunning anything:
+
+- `outputs/m1/m1_proposer_table.csv` (Table 3.1)
+- `outputs/m2/m2_prompt_table.csv`, `m2_photometric_table.csv`, `m2_rotation_table.csv` (Table 3.2)
+- `outputs/m3/m3_rejector_table.csv` (Table 3.3)
+- `outputs/m4/m4_master_table.csv` (Table 3.4)
+
+The figures in the report come from the `.png` files in the same folders.
